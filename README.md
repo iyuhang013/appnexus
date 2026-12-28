@@ -1,4 +1,3 @@
-# appnexus_0.1.0_all.deb
 # AppNexus
 
 **AppNexus —— Ubuntu 应用枢纽**：一个面向 Ubuntu 26.04 的 GTK4 / libadwaita 桌面应用，把分散在 APT、Snap、Flatpak、AppImage、浏览器 Web 应用、Firefox PWA、Steam 与手动安装目录里的应用收拢到一处统一识别、搜索、安装、卸载和整理；同时内置压缩包助手，解压后即可为其中的可执行文件、AppImage 或 `.desktop` 入口一键创建应用菜单与桌面快捷方式。
@@ -65,12 +64,30 @@
 - 一键创建（或全部创建）快捷方式：写入 `~/.local/share/applications/appnexus-<slug>.desktop`（自动去重、同命令复用），同时在桌面目录（`~/Desktop` 或 `~/桌面`）放置一份同名可执行副本，并在 GNOME 下写入 `metadata::trusted` 标记；创建后刷新桌面数据库，应用立刻出现在应用库「手动安装」分类中。
 - 也可以直接对任意 AppImage / `.desktop` / 可执行文件创建快捷方式（界面或 `appnexus shortcut`）。
 
+### 4. 应用迁移：把占用系统盘的应用搬到机械盘
+
+![应用迁移](screenshots/09-migrate.png)
+
+- 新增「应用迁移」页面：统计系统盘剩余空间与 `/opt` 应用、系统 Flatpak、AppImage / 用户目录、Snap 的占用，并列出可迁移项目与「固定在系统盘」的应用。
+- 支持迁移：
+  - `/opt` 下的 DEB 应用（如 Chrome、Edge、千问办公）：复制到目标盘 → 校验 → 原路径 bind mount → 写入 `/etc/fstab`（带 `# appnexus-migration:` 标记、`nofail` 与 `x-systemd.requires-mounts-for`），apt 更新、菜单与卸载照常生效；
+  - 系统 Flatpak 存储（`/var/lib/flatpak`）：整体搬迁并 bind mount；
+  - AppImage 与 `~/Applications` 用户目录：直接移动文件并改写 `.desktop` 中的 `Exec / Path / Icon` 路径，无需管理员权限。
+- 目标位置预检按「目标实际所在的挂载点与文件系统」判断，而不是简单按路径前缀拦截：
+  - 支持 `/run/media/<用户>/<卷标>`、`/media/<用户>/<卷标>` 这类桌面自动挂载的真实硬盘分区（ext4 / btrfs / xfs 等），也支持 `/mnt/...` 等固定挂载点；
+  - 仍拒绝：系统目录（`/usr`、`/etc`、`/boot`、`/opt` 等）、NTFS / exFAT / FAT、`noexec` 挂载、与源目录同一文件系统/分区、剩余空间不足，以及 **tmpfs 等内存文件系统**（例如 `/run` 本身、`/tmp`、`/dev/shm`，重启后数据会丢失）；
+  - 目标位于桌面自动挂载路径时给出黄色提示（开机不会自动挂载，`/opt` 与 Flatpak 的 bind mount 重启后可能失效），可在迁移页直接点击「**固定挂载到 /mnt/<卷标>**」：通过 pkexec 卸载自动挂载点、按 UUID 写入 `/etc/fstab`（`defaults,noatime,nofail`，带 `# appnexus-pinmount:` 标记）并挂载到 `/mnt/hdd01`，随后目标自动改为 `/mnt/hdd01/AppNexus`；
+  - 若 `/run` 本身被挂载成真实文件系统（非默认 tmpfs），给出风险提示，建议改挂到 `/mnt/...`。
+- 不参与迁移：文件位于 `/usr`、`/usr/lib` 的 DEB（dpkg 不支持重定位，页面会列出占用最大的几个并说明原因）、Snap（`/var/lib/snapd`）、疑似驱动/固件目录。
+- 迁移记录保存在 `~/.local/share/appnexus/migrations.json`，每条记录可以「还原到系统盘」（检查剩余空间 → 卸载挂载 → 移除 fstab 条目 → 复制回并校验）或「清理记录」（原挂载失效时只移除 fstab 条目与记录，不删除目标盘上剩余文件）。
+- 管理员操作由 `migration_helper` 通过 pkexec 执行，只允许 `/opt/*`、`/var/lib/flatpak` 与固定挂载（`/mnt/*`），修改 fstab 前自动备份为 `/etc/fstab.appnexus-bak`；迁移先复制并校验，失败时恢复原目录并撤销 fstab 条目。
+
 ## 安装
 
 ### 方式一：安装 .deb（推荐）
 
 ```bash
-sudo apt install ./dist/appnexus_0.1.0_all.deb
+sudo apt install ./dist/appnexus_0.2.1_all.deb
 ```
 
 `apt` 会自动补齐依赖（`python3-gi`、`gir1.2-gtk-4.0`、`gir1.2-adw-1`、`desktop-file-utils`）。安装后从应用菜单搜索 **AppNexus**，或终端运行 `appnexus`。
@@ -98,7 +115,7 @@ python3 ./bin/appnexus --help     # 查看命令行用法
 ### 图形界面
 
 - 左侧导航：**应用库**、**安装应用**、**重复应用**、**导出清单**、**压缩包与快捷方式**；左上角刷新按钮重新扫描。
-- 快捷键：`Ctrl+F` 搜索应用库、`Ctrl+R` 重新扫描、`Ctrl+1…5` 切换页面、`F1` 查看快捷键、`Ctrl+Q` 退出。
+- 快捷键：`Ctrl+F` 搜索应用库、`Ctrl+R` 重新扫描、`Ctrl+1…6` 切换页面、`F1` 查看快捷键、`Ctrl+Q` 退出。
 - 卸载、安装、解压等耗时操作都在后台线程执行，并以**任务对话框**实时显示命令输出；完成后自动刷新应用库。
 
 ### 命令行
@@ -128,16 +145,17 @@ AppNexus/
 │   ├── desktop.py           # .desktop 解析、Exec 处理、启动器写入
 │   ├── archives.py          # 压缩包安全解压、可启动项探测、快捷方式创建
 │   ├── scanners/            # 11 类来源扫描器 + 桌面入口分类器 + 并行编排/缓存
-│   ├── managers/            # 搜索、安装、卸载、启动、重复检测、清单导出
-│   ├── ui/                  # GTK4 / libadwaita 界面（应用库/安装/重复/导出/压缩包）
+│   ├── managers/            # 搜索、安装、卸载、启动、重复检测、清单导出、应用迁移
+│   ├── migration_helper.py  # pkexec 管理员迁移助手（仅 /opt 与 /var/lib/flatpak）
+│   ├── ui/                  # GTK4 / libadwaita 界面（应用库/安装/迁移/重复/导出/压缩包）
 │   └── cli.py               # 命令行入口
 ├── bin/appnexus             # 源码运行与用户级安装启动器
 ├── data/                    # .desktop、SVG 图标、metainfo
 ├── packaging/               # build-deb.sh、install-user.sh、man 手册
-├── tests/                   # 32 项单元测试（隔离 HOME）
+├── tests/                   # 59 项单元测试（隔离 HOME，含迁移逻辑）
 ├── dev/shoot.py             # 离线渲染界面截图（WidgetPaintable）
 ├── screenshots/             # 界面截图
-└── dist/                    # 构建产物 appnexus_0.1.0_all.deb
+└── dist/                    # 构建产物 appnexus_0.2.1_all.deb
 ```
 
 ## 安全与权限
@@ -152,11 +170,11 @@ AppNexus/
 ## 测试与验证
 
 ```bash
-python3 -m unittest discover -s tests -v       # 32 项核心测试
+python3 -m unittest discover -s tests -v       # 59 项核心测试
 python3 dev/shoot.py                            # 在隔离 HOME 中离线渲染 8 张界面截图
 ```
 
-验证覆盖：真实环境扫描（Ubuntu 26.04，约 1840 个 APT 包 + Snap + Flatpak，耗时约 0.2~0.5 秒）、演示 HOME 中的 Chrome Web 应用 / Firefox PWA / Steam 快捷入口与游戏清单 / AppImage / 手动入口识别、重复检测、三种清单导出、解压路径穿越与符号链接拦截、快捷方式创建与去重、界面选择栏与真实卸载流程。
+验证覆盖：真实环境扫描（Ubuntu 26.04，约 1840 个 APT 包 + Snap + Flatpak，耗时约 0.2~0.5 秒）、应用迁移（fstab 区块增删与幂等、目标预检含 `/run/media` 真实硬盘与 tmpfs 拒绝、固定挂载、复制校验与权限/符号链接保留、root 迁移/回滚模拟、AppImage/用户目录迁移与快捷方式改写、界面迁移与还原流程）、演示 HOME 中的 Chrome Web 应用 / Firefox PWA / Steam 快捷入口与游戏清单 / AppImage / 手动入口识别、重复检测、三种清单导出、解压路径穿越与符号链接拦截、快捷方式创建与去重、界面选择栏与真实卸载流程。
 
 ## 已知限制
 
@@ -164,6 +182,7 @@ python3 dev/shoot.py                            # 在隔离 HOME 中离线渲染
 - 在线安装依赖网络与仓库可用性；Flatpak 搜索在无法访问 Flathub 时会在 20 秒后超时并给出提示。
 - Flatpak 应用图标依赖其 exports 目录；Web 应用与 PWA 使用浏览器或网站提供的图标名，找不到时回退为通用图标。
 - 卸载 Flatpak 时不额外清理用户数据目录；卸载 Web 应用 / PWA 只移除应用菜单入口，浏览器数据保留。
+- 应用迁移中 `/opt` 与 Flatpak 存储需要 pkexec 管理员授权；`/opt` 应用卸载后可通过「清理记录」移除残留 fstab 条目。迁移到机械盘后冷启动会变慢；目标分区必须是 Linux 文件系统（NTFS/exFAT 只能存普通文件）。在 `/run/media/...` 这类自动挂载路径上迁移 `/opt` 或 Flatpak 前，建议先点「固定挂载到 /mnt/...」，否则重启后 bind mount 可能失效（AppImage/用户目录只是普通路径移动，重新插盘挂载后即可使用）。
 - 压缩包内的 `.sh` 脚本快捷方式默认以终端方式启动；某些需要特定工作目录或参数的程序需自行编辑 `.desktop`。
 
 ## 许可
